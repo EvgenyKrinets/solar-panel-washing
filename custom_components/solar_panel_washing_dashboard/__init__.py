@@ -75,8 +75,8 @@ async def _setup_water_snapshots(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, handle_snapshots)
     hass.services.async_register(DOMAIN, "save_water_snapshot", snapshot_service)
 
-    def scheduled_snapshot(now: datetime) -> None:
-        hass.async_create_task(save_snapshot())
+    async def scheduled_snapshot(now: datetime) -> None:
+        await save_snapshot()
 
     hass.data[_SNAPSHOT_KEY]["unsub"] = async_track_time_change(
         hass, scheduled_snapshot, hour=6, minute=0, second=0
@@ -155,7 +155,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Install dashboard once; never overwrite an existing user's dashboard."""
     await hass.http.async_register_static_paths([
         StaticPathConfig(
-            "/solar-panel-washing/v1.3.39/solar-panel-washing.js",
+            "/solar-panel-washing/v1.3.40/solar-panel-washing.js",
             str(Path(__file__).parent / "solar-panel-washing.js"),
             False,
         )
@@ -167,7 +167,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.error("Lovelace has not been initialized")
         return False
 
-    resource_url = "/solar-panel-washing/v1.3.39/solar-panel-washing.js"
+    resource_url = "/solar-panel-washing/v1.3.40/solar-panel-washing.js"
     resources = lovelace.resources
     if hasattr(resources, "async_create_item"):
         await resources._async_ensure_loaded()

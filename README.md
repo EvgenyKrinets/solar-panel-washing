@@ -4,7 +4,7 @@
 
 ### ESP32 / ESPHome automatic five-zone solar-panel washing with Home Assistant
 
-[![Release](https://img.shields.io/badge/Version-1.3.39-blue)](VERSION)
+[![Release](https://img.shields.io/badge/Version-1.3.40-blue)](VERSION)
 [![ESPHome](https://img.shields.io/badge/ESPHome-ESP32--S3-000000?logo=esphome)](https://esphome.io/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-HACS%20Integration-18BCF2?logo=homeassistant)](https://www.home-assistant.io/)
 [![Languages](https://img.shields.io/badge/Languages-EN%20%7C%20RU%20%7C%20HE-1684d8)](#languages)
@@ -15,6 +15,10 @@
 *Illustration of the Solar Panel Washing dashboard.*
 
 </div>
+
+## v1.3.40 — Home Assistant snapshot stability
+
+The daily 06:00 water snapshot now runs as an asynchronous event callback on the Home Assistant event loop, avoiding thread-safety violations and unawaited coroutines. Service descriptions are supplied for the four registered actions. This is a Home Assistant integration update only; no ESP32 firmware or controller settings change is required. Update the integration, restart Home Assistant when the washer is idle, and verify the next daily snapshot in the log. Existing snapshots and water counters are preserved.
 
 ## v1.3.39 — Prevent overcount from corrupted long-term water statistics
 
@@ -354,12 +358,12 @@ solar-panel-washing/
 
 ## Version consistency
 
-For release **v1.3.30**, the following must agree:
+For the current release **v1.3.40**, the following must agree:
 
 - [`VERSION`](VERSION): `1.3.30`
-- [Integration manifest](custom_components/solar_panel_washing_dashboard/manifest.json): `1.3.30`
+- [Integration manifest](custom_components/solar_panel_washing_dashboard/manifest.json): `1.3.40`
 - Frontend resource version in [`__init__.py`](custom_components/solar_panel_washing_dashboard/__init__.py): `v1.3.30`
-- Frontend version labels in `solar-panel-washing.js`, `solar-panel-washing-card.js` and the bundled integration JavaScript: `v1.3.30`
+- Frontend version labels in `solar-panel-washing.js`, `solar-panel-washing-card.js` and the bundled integration JavaScript: `v1.3.40`
 
 These versions were checked against the repository files. They do **not** prove that a particular Home Assistant installation has already updated or that ESPHome firmware has been compiled on the target hardware.
 
