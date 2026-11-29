@@ -5,6 +5,9 @@
         "title": "Create Solar Panel Washing dashboard",
         "description": "Create a separate modular dashboard with independent washing cards. Existing dashboards are not changed."
       }
+    },
+    "abort": {
+      "already_configured": "The washing dashboard integration is already configured."
     }
   },
   "options": {
@@ -13,6 +16,55 @@
         "title": "Dashboard settings",
         "description": "The dashboard is managed independently. Your custom changes are never overwritten."
       }
+    }
+  },
+  "services": {
+    "save_water_snapshot": {
+      "name": "Save water snapshot",
+      "description": "Back up the seven water counters in Home Assistant."
+    },
+    "save_settings": {
+      "name": "Back up controller settings",
+      "description": "Save the current settings and seven water counters in Home Assistant."
+    },
+    "restore_settings": {
+      "name": "Restore latest controller backup",
+      "description": "Restore settings and water counters from the latest complete backup while the controller is idle and all relays are off."
+    },
+    "restore_historical_state": {
+      "name": "Restore controller state from history",
+      "description": "Restore the supplied settings and counters while the controller is idle and all relays are off.",
+      "fields": {
+        "settings": {
+          "name": "Settings",
+          "description": "Mapping of all 45 controller setting entity IDs to their recorded values."
+        },
+        "counters": {
+          "name": "Water counters",
+          "description": "List of seven readings in litres: total, current wash, and zones 1 through 5."
+        },
+        "recorded_at": {
+          "name": "Recorded at",
+          "description": "Timestamp of the backup in ISO 8601 format."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "water_snapshot_incomplete": {
+      "message": "The water backup could not be saved because one or more water counters are unavailable or invalid."
+    },
+    "settings_backup_incomplete": {
+      "message": "A complete controller backup could not be captured. Check the connection and the controller settings and counters."
+    },
+    "settings_restore_unavailable": {
+      "message": "Check that a complete backup exists, the controller is online and idle, and all eight relays are off."
+    },
+    "historical_state_invalid": {
+      "message": "The historical backup is incomplete or contains invalid values."
+    },
+    "historical_restore_failed": {
+      "message": "Restore could not be completed. Check that the controller is online and idle and all eight relays are off."
     }
   }
 }

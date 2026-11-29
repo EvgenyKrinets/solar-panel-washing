@@ -58,17 +58,16 @@ test("One restoration menu exposes only date/time and historical load", () => {
 
 test("Recorder loads all settings and counters at the same selected time",async()=>{
   const card=loadCard();
-  card._restoreAt="2026-10-18T09:25";
+  card._restoreAt=card.localUsageTime(new Date("2026-10-18T09:25:00Z"));
   card.querySelector=()=>null;
   card.render=()=>{};
   card._hass.callWS=async msg=>{
     assert.equal(msg.type,"history/history_during_period");
     assert.equal(msg.entity_ids.length,52);
-    return msg.entity_ids.map((id,i)=>[{
-      entity_id:id,
-      state:id.startsWith("switch.")?"on":id.startsWith("select.")?"Water":String(i+1),
-      last_updated:"2026-10-18T09:24:59Z"
-    }]);
+    return Object.fromEntries(msg.entity_ids.map((id,i)=>[id,[{
+      s:id.startsWith("switch.")?"on":id.startsWith("select.")?"Water":String(i+1),
+      lu:Date.parse("2026-10-18T09:24:59Z")/1000,
+    }]]).reverse());
   };
   await card.loadWaterHistory();
   assert.equal(Object.keys(card._restoreSettings).length,45);
@@ -76,6 +75,18 @@ test("Recorder loads all settings and counters at the same selected time",async(
   assert.equal(card._restorePreview[0].value,46);
   assert.match(card.restorePanel(),/data-restore-confirm-history/);
   assert.doesNotMatch(card.restorePanel(),/1970/);
+});
+
+test("Auto follows the Home Assistant locale and selected languages override it",()=>{
+  const card=loadCard();
+  card.config.language="auto";
+  for (const [locale, expected, label] of [["en-US","en","Water counters"], ["ru-RU","ru","Копия сохранена в Home Assistant."], ["he-IL","he","הגיבוי נשמר ב-Home Assistant."]]) {
+    card._hass.language=locale;
+    assert.equal(card.language(),expected);
+    assert.equal(card.t(expected==="en"?"Water counters":"Saved in Home Assistant."),label);
+  }
+  card.config.language="en";
+  assert.equal(card.language(),"en");
 });
 
 test("Incomplete Recorder plus no durable complete HA snapshot cannot restore",async()=>{

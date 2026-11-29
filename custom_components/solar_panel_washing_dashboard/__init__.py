@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import math
+from asyncio import Lock
 from datetime import datetime
 import voluptuous as vol
 from homeassistant.components import websocket_api
@@ -38,34 +39,44 @@ async def _setup_water_snapshots(hass: HomeAssistant) -> None:
     if hass.data.get(_SNAPSHOT_KEY):
         return
     store = Store(hass, 1, _SNAPSHOT_KEY)
-    snapshots = await store.async_load() or []
+    saved = await store.async_load()
+    snapshots = saved if isinstance(saved, list) else []
     hass.data[_SNAPSHOT_KEY] = {"snapshots": snapshots, "store": store}
+    data = hass.data[_SNAPSHOT_KEY]
+    lock = Lock()
 
     async def save_snapshot(force: bool = False) -> bool:
-        values = []
-        for entity_id in _WATER_ENTITIES:
-            state = hass.states.get(entity_id)
-            try:
-                value = float(state.state) if state else float("nan")
-            except (ValueError, TypeError):
-                value = float("nan")
-            if not math.isfinite(value) or value < 0:
-                _LOGGER.warning("Skipping incomplete water snapshot: %s", entity_id)
-                return False
-            values.append(value)
-        timestamp = dt_util.now().isoformat()
-        day = dt_util.now().date().isoformat()
-        records = hass.data[_SNAPSHOT_KEY]["snapshots"]
-        if not force and any(x.get("date") == day and x.get("source") == "daily" for x in records):
-            return True
-        records.append({"date": day, "time": timestamp, "values": values, "source": "manual" if force else "daily"})
-        await store.async_save(records)
-        _LOGGER.info("Saved daily water snapshot for %s", day)
+        async with lock:
+            now = dt_util.now()
+            day = now.date().isoformat()
+            source = "manual" if force else "daily"
+            records = data["snapshots"]
+            if not force and any(
+                isinstance(record, dict) and record.get("date") == day
+                and record.get("source") == "daily" for record in records
+            ):
+                return True
+            values = []
+            for entity_id in _WATER_ENTITIES:
+                state = hass.states.get(entity_id)
+                try:
+                    value = float(state.state) if state else math.nan
+                except (ValueError, TypeError):
+                    value = math.nan
+                if not math.isfinite(value) or value < 0:
+                    _LOGGER.warning("Skipping incomplete water snapshot: %s", entity_id)
+                    return False
+                values.append(value)
+            updated = [*records, {"date": day, "time": now.isoformat(),
+                                   "values": values, "source": source}]
+            await store.async_save(updated)
+            data["snapshots"] = updated
+        _LOGGER.info("Saved %s water snapshot for %s", source, day)
         return True
 
     async def snapshot_service(call) -> None:
         if not await save_snapshot(force=True):
-            raise HomeAssistantError("Cannot save water snapshot: one or more counters are unavailable")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="water_snapshot_incomplete")
 
     @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/water_snapshots"})
     @websocket_api.async_response
@@ -155,7 +166,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Install dashboard once; never overwrite an existing user's dashboard."""
     await hass.http.async_register_static_paths([
         StaticPathConfig(
-            "/solar-panel-washing/v1.3.40/solar-panel-washing.js",
+            "/solar-panel-washing/v1.3.41/solar-panel-washing.js",
             str(Path(__file__).parent / "solar-panel-washing.js"),
             False,
         )
@@ -167,7 +178,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.error("Lovelace has not been initialized")
         return False
 
-    resource_url = "/solar-panel-washing/v1.3.40/solar-panel-washing.js"
+    resource_url = "/solar-panel-washing/v1.3.41/solar-panel-washing.js"
     resources = lovelace.resources
     if hasattr(resources, "async_create_item"):
         await resources._async_ensure_loaded()

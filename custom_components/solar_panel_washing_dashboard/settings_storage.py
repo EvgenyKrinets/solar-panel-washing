@@ -48,6 +48,14 @@ _COUNTERS = (
     *(f"sensor.{_PREFIX}wash_zone_{i}_water" for i in range(1, 6)),
 )
 _READY = f"binary_sensor.{_PREFIX}settings_synchronized"
+_WASHING_ACTIVE = f"binary_sensor.{_PREFIX}washing_active"
+_WASHING_STATUS = f"sensor.{_PREFIX}washing_status"
+_RELAYS = (
+    f"switch.{_PREFIX}ch1_filtered_water",
+    f"switch.{_PREFIX}ch2_detergent",
+    *(f"switch.{_PREFIX}ch{i + 2}_zone_{i}" for i in range(1, 6)),
+    f"switch.{_PREFIX}ch8_valve_power",
+)
 _STORE_KEY = f"{DOMAIN}_controller_state"
 _HISTORY_KEY = f"{DOMAIN}_controller_history"
 _BAD = ("unknown", "unavailable", "")
@@ -126,7 +134,7 @@ async def async_setup_settings_sync(hass: HomeAssistant) -> None:
             return
         now = dt_util.utcnow()
         records = data["history"]
-        last = records[-1] if records else None
+        last = next((record for record in reversed(records) if isinstance(record, dict)), None)
         timestamp = historical_timestamp(last) if last else None
         should_append = (
             force or not last or timestamp is None or
@@ -135,22 +143,28 @@ async def async_setup_settings_sync(hass: HomeAssistant) -> None:
         )
         if not should_append:
             return
-        records.append(snapshot.copy())
         threshold = now - timedelta(days=30)
-        records[:] = [x for x in records
-                      if isinstance(x, dict)
-                      and (dt := historical_timestamp(x)) is not None
-                      and dt >= threshold][-3500:]
-        await history_store.async_save(records)
+        updated = [record for record in records
+                   if isinstance(record, dict)
+                   and (stamp := historical_timestamp(record)) is not None
+                   and stamp >= threshold]
+        updated.append(snapshot.copy())
+        await history_store.async_save(updated[-3500:])
+        data["history"] = updated[-3500:]
 
     # Seed the historical store from the pre-existing, durable HA snapshot.
     if not history and validate_snapshot(data["snapshot"]):
         async with data["lock"]:
             await journal(data["snapshot"], force=True)
 
-    def online() -> bool:
-        st = hass.states.get(_READY)
-        return st is not None and st.state in ("on", "off")
+    def controller_is_idle() -> bool:
+        status = hass.states.get(_WASHING_STATUS)
+        return (
+            status is not None
+            and status.state not in (*_BAD, "Main Valve Check", "Pressure Release")
+            and all((state := hass.states.get(entity_id)) and state.state == "off"
+                    for entity_id in (_WASHING_ACTIVE, *_RELAYS))
+        )
 
     async def capture(force: bool = False) -> bool:
         if data["busy"]:
@@ -192,13 +206,16 @@ async def async_setup_settings_sync(hass: HomeAssistant) -> None:
             counters.append(v)
         snapshot = {"version": 1, "settings": values, "counters": counters,
                     "saved_at": dt_util.utcnow().isoformat()}
-        if not force and data["snapshot"] is not None:
-            previous = data["snapshot"]
-            if previous.get("settings") == values and previous.get("counters") == counters:
-                return True
+        if not validate_snapshot(snapshot):
+            return False
         async with data["lock"]:
-            data["snapshot"] = snapshot
+            if data["busy"]:
+                return False
+            previous = data["snapshot"]
+            if not force and previous and previous.get("settings") == values and previous.get("counters") == counters:
+                return True
             await store.async_save(snapshot)
+            data["snapshot"] = snapshot
             await journal(snapshot, force=force)
         return True
 
@@ -209,7 +226,7 @@ async def async_setup_settings_sync(hass: HomeAssistant) -> None:
         ready = hass.states.get(_READY)
         if ready is None or (ready.state != "off" and not (force and ready.state == "on")):
             return False
-        if not validate_snapshot(snapshot):
+        if not controller_is_idle() or not validate_snapshot(snapshot):
             return False
         settings = snapshot["settings"]
         counters = snapshot["counters"]
@@ -225,7 +242,7 @@ async def async_setup_settings_sync(hass: HomeAssistant) -> None:
             await hass.services.async_call(service_domain, prepare_action, {}, blocking=True)
             await asyncio.sleep(0.5)
             ready_now = hass.states.get(_READY)
-            if ready_now is None or ready_now.state != "off":
+            if ready_now is None or ready_now.state != "off" or not controller_is_idle():
                 raise HomeAssistantError("ESP32 rejected restore: active wash or energized output")
             # Keep scheduled starts disabled while applying configuration.
             for entity_id, kind in _SETTINGS.items():
@@ -269,8 +286,8 @@ async def async_setup_settings_sync(hass: HomeAssistant) -> None:
                 updated = {**selected, "saved_at": dt_util.utcnow().isoformat(),
                            "restored_from": selected["saved_at"]}
                 async with data["lock"]:
-                    data["snapshot"] = updated
                     await store.async_save(updated)
+                    data["snapshot"] = updated
                     await journal(updated, force=True)
             _LOGGER.info("ESP32 settings restored from Home Assistant storage")
             return True
@@ -291,20 +308,20 @@ async def async_setup_settings_sync(hass: HomeAssistant) -> None:
 
     async def manual_backup(call) -> None:
         if not await capture(force=True):
-            raise HomeAssistantError("Could not capture complete online controller settings")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="settings_backup_incomplete")
 
     async def manual_restore(call) -> None:
         if not await restore(force=True):
-            raise HomeAssistantError("Restore unavailable: ESP32 not idle, offline or HA snapshot missing")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="settings_restore_unavailable")
 
     async def restore_historical(call) -> None:
         candidate = {"version": 1, "settings": call.data["settings"],
                      "counters": call.data["counters"],
                      "saved_at": call.data["recorded_at"]}
         if not validate_snapshot(candidate):
-            raise HomeAssistantError("Historical state is incomplete, invalid or out of range")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="historical_state_invalid")
         if not await restore(force=True, selected=candidate):
-            raise HomeAssistantError("Historical restore failed: ESP32 busy, unavailable, or unsafe")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="historical_restore_failed")
 
     @websocket_api.websocket_command({
         vol.Required("type"): f"{DOMAIN}/controller_snapshot_at",

@@ -1,15 +1,7 @@
-save_water_snapshot:
-  name: Save water snapshot
-  description: Save a complete set of seven water counters to Home Assistant storage.
-save_settings:
-  name: Save controller settings
-  description: Save the current complete controller settings and counters.
-restore_settings:
-  name: Restore controller settings
-  description: Restore the latest complete backup only when the controller accepts a safe restore.
+save_water_snapshot: {}
+save_settings: {}
+restore_settings: {}
 restore_historical_state:
-  name: Restore historical controller state
-  description: Restore a validated complete historical backup when the controller is idle.
   fields:
     settings:
       required: true

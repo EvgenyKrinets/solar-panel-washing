@@ -196,6 +196,16 @@ class SolarPanelWashingCard extends HTMLElement {
       "Restore settings from":["Восстановить счётчики на","לשחזר מונים לתאריך"],
       "This replaces the current values in ESP32.":["Текущие показания ESP32 будут заменены.","הערכים הנוכחיים ב-ESP32 יוחלפו."],
       "Water snapshot requested in Home Assistant.":["Сохранение копии в Home Assistant запрошено.","התבקשה שמירת גיבוי ב-Home Assistant."],
+      "Saved in Home Assistant.":["Копия сохранена в Home Assistant.","הגיבוי נשמר ב-Home Assistant."],
+      "Could not load the water history. Check the Home Assistant log.":["Не удалось загрузить историю воды. Проверьте журнал Home Assistant.","לא ניתן לטעון את היסטוריית המים. בדקו את יומן Home Assistant."],
+      "Could not load the controller backup. Check the Home Assistant log.":["Не удалось загрузить копию контроллера. Проверьте журнал Home Assistant.","לא ניתן לטעון את גיבוי הבקר. בדקו את יומן Home Assistant."],
+      "Could not restore the controller. Check that washing has stopped and all relays are off.":["Не удалось восстановить настройки. Убедитесь, что мойка остановлена и все реле выключены.","לא ניתן לשחזר את הבקר. ודאו שהשטיפה נעצרה ושכל הממסרים כבויים."],
+      "Could not save the backup. Check the connection and counter readings.":["Не удалось сохранить копию. Проверьте связь и показания счётчиков.","לא ניתן לשמור את הגיבוי. בדקו את החיבור ואת קריאות המונים."],
+      "CH8 Valve Power":["CH8 Питание клапанов","CH8 הזנת שסתומים"],
+      "CH1 Filtered Water":["CH1 Фильтрованная вода","CH1 מים מסוננים"],
+      "CH2 Detergent":["CH2 Моющее средство","CH2 חומר ניקוי"],
+      "CH{0} Zone {1}":["CH{0} Зона {1}","CH{0} אזור {1}"],
+      "POWER":["ПИТАНИЕ","הזנה"],"WATER":["ВОДА","מים"],"SOAP":["СРЕДСТВО","חומר ניקוי"],
       "Save button unavailable. Update ESP32 firmware.":["Кнопка сохранения недоступна. Обновите прошивку ESP32.","כפתור השמירה אינו זמין. עדכנו את קושחת ESP32."],
       "Save requested on ESP32.":["Отправлена команда сохранения в ESP32.","נשלחה בקשת שמירה ל-ESP32."],
       "No active flow violation":["Нарушений расхода нет","אין חריגת ספיקה פעילה"],
@@ -426,7 +436,7 @@ class SolarPanelWashingCard extends HTMLElement {
       });
       const total=this.waterUsageFromHistory(raw,start,end);
       this._usageResult={...total,start:start.toISOString(),end:end.toISOString()};
-    }catch(e){this._usageError=e?.message||String(e);}
+    }catch{this._usageError=this.t("Could not load the water history. Check the Home Assistant log.");}
     finally{this._usageLoading=false;this.render();}
   }
   fullHistorySettings(){
@@ -479,6 +489,7 @@ class SolarPanelWashingCard extends HTMLElement {
       this._restoreError=this.t("Choose a valid past date and time");this.render();return;
     }
     this._restoreLoading=true;this.render();
+    const noBackup=this.t("No complete backup for the selected date. No settings were changed.");
     try{
       const settingsIds=this.fullHistorySettings(),counterIds=this.waterCounterIds();
       const allIds=[...settingsIds,...counterIds];
@@ -490,9 +501,10 @@ class SolarPanelWashingCard extends HTMLElement {
           end_time:new Date(target.getTime()+1000).toISOString(),
           entity_ids:allIds,minimal_response:false,no_attributes:true
         });
-        const rows=Array.isArray(result)?result:Object.values(result||{});
-        const vals=allIds.map((id,i)=>{
-          const group=rows.find(a=>Array.isArray(a)&&a.some(x=>x.entity_id===id))||rows[i]||[];
+        const vals=allIds.map(id=>{
+          const group=Array.isArray(result)
+            ? result.find(rows=>Array.isArray(rows)&&rows.some(state=>state.entity_id===id))||[]
+            : result?.[id]||[];
           const valid=group.map(x=>{
             const date=this.historyDate(x.last_updated??x.last_changed??x.lu??x.lc);
             if(!date||date.getTime()>target.getTime())return null;
@@ -522,13 +534,13 @@ class SolarPanelWashingCard extends HTMLElement {
         if(preview.length!==7||preview.some(item=>!Number.isFinite(item.value)||item.value<0||item.value>1e8))
           throw Error(this.t("Incomplete water counter history"));
         stamp=target.toISOString();
-      }catch(historyError){
+      }catch{
         const snap=await this._hass.callWS({
           type:"solar_panel_washing_dashboard/controller_snapshot_at",
           at:target.toISOString()
         });
         if(!snap||!snap.settings||!Array.isArray(snap.counters)||snap.counters.length!==7)
-          throw Error(this.t("No complete backup for the selected date. No settings were changed."));
+          throw Error(noBackup);
         settings=snap.settings;
         preview=snap.counters.map(v=>({value:Number(v),time:snap.saved_at}));
         stamp=snap.saved_at;
@@ -540,13 +552,13 @@ class SolarPanelWashingCard extends HTMLElement {
          !preview||preview.length!==7||
          preview.some(x=>!Number.isFinite(x.value)||x.value<0||x.value>1e8)||
          !this.historyDate(stamp))
-        throw Error(this.t("No complete backup for the selected date. No settings were changed."));
+        throw Error(noBackup);
       this._restorePreview=preview;
       this._restoreSettings=settings;
       this._restoreStamp=stamp;
-    }catch(e){
+    }catch(error){
       this._restorePreview=null;this._restoreSettings=null;this._restoreStamp=null;
-      this._restoreError=e?.message||String(e);
+      this._restoreError=error.message===noBackup?noBackup:this.t("Could not load the controller backup. Check the Home Assistant log.");
     }finally{this._restoreLoading=false;this.render();}
   }
   async restoreWaterHistory(){
@@ -579,21 +591,21 @@ class SolarPanelWashingCard extends HTMLElement {
       this._restoreError="";this._restorePreview=null;this._restoreSettings=null;
       this._restoreStamp=null;this._restoreOpen=false;this._restoreAt="";
       this._restoreRenderDeferred=false;
-    }catch(e){this._restoreError=e?.message||String(e);}
+    }catch{this._restoreError=this.t("Could not restore the controller. Check that washing has stopped and all relays are off.");}
     finally{this._restoreLoading=false;this.render();}
   }
   async backupWaterInHA(){
     try{
       await this._hass.callService("solar_panel_washing_dashboard","save_water_snapshot",{});
       this._restoreError=this.t("Water snapshot requested in Home Assistant.");
-    }catch(e){this._restoreError=e?.message||String(e);this._restoreOpen=true;}
+    }catch{this._restoreError=this.t("Could not save the backup. Check the connection and counter readings.");this._restoreOpen=true;}
     this.render();
   }
   async saveWaterCounters(){
     try{
       await this._hass.callService("solar_panel_washing_dashboard","save_settings",{});
       this._restoreError=this.t("Saved in Home Assistant.");
-    }catch(e){this._restoreError=e?.message||String(e);this._restoreOpen=true;}
+    }catch{this._restoreError=this.t("Could not save the backup. Check the connection and counter readings.");this._restoreOpen=true;}
     this.render();
   }
   waterNumber(entity) { const v=Number(this._hass?.states?.[entity]?.state); return Number.isFinite(v)?v.toFixed(2):"—"; }
@@ -667,7 +679,7 @@ class SolarPanelWashingCard extends HTMLElement {
         .spw-system .spw-status-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:7px 0;border-bottom:1px solid var(--divider-color,rgba(127,127,127,.12));font-size:13px}.spw-system .spw-status-row:last-child{border-bottom:0}.spw-system .spw-status-label{color:var(--secondary-text-color);white-space:nowrap}.spw-system .spw-status-row strong{font-weight:600;overflow-wrap:anywhere;text-align:end;min-width:0}
 </style>
       <div class="wrap">
-        <div class="hero"><ha-icon icon="mdi:solar-panel"></ha-icon><div><h1>Solar Panel Washing</h1><p>Automatic multi-zone washing controller</p></div><div class="language-control"><div class="spw-version" aria-label="Dashboard version">v1.3.40</div><button type="button" class="language-trigger" data-language-toggle aria-haspopup="true" aria-expanded="false">🌐 ${({"auto":"Auto","en":"English","ru":"Русский","he":"עברית"})[this.config?.language||"auto"]||"Auto"} ▾</button><div class="language-menu" data-language-menu hidden><button type="button" data-language-choice="auto">🌐 Auto</button><button type="button" data-language-choice="en">🇺🇸 English</button><button type="button" data-language-choice="ru">🇷🇺 Русский</button><button type="button" data-language-choice="he">🇮🇱 עברית</button></div></div></div>
+        <div class="hero"><ha-icon icon="mdi:solar-panel"></ha-icon><div><h1>Solar Panel Washing</h1><p>Automatic multi-zone washing controller</p></div><div class="language-control"><div class="spw-version" aria-label="Dashboard version">v1.3.41</div><button type="button" class="language-trigger" data-language-toggle aria-haspopup="true" aria-expanded="false">🌐 ${({"auto":"Auto","en":"English","ru":"Русский","he":"עברית"})[this.config?.language||"auto"]||"Auto"} ▾</button><div class="language-menu" data-language-menu hidden><button type="button" data-language-choice="auto">🌐 Auto</button><button type="button" data-language-choice="en">🇺🇸 English</button><button type="button" data-language-choice="ru">🇷🇺 Русский</button><button type="button" data-language-choice="he">🇮🇱 עברית</button></div></div></div>
         <div class="stats">
           <div class="stat"><small>Status</small><b class="${this.state(E.alarm)==="on"?"alarm":"ok"}">${this.state(E.status)}</b></div>
           <div class="stat"><small>Zone</small><b>${this.state(E.zone)}</b></div>
@@ -742,8 +754,8 @@ class SolarPanelWashingCard extends HTMLElement {
             ${this.restorePanel()}
           </div>
           <div class="box wide"><h3>🔧 Manual Valve Control</h3>${this.helpLine("Direct relay controls for testing and maintenance. These bypass the normal washing sequence: use carefully and never open detergent and water sources together.")}<div class="manual">
-            ${this.sw(`switch.${p}ch8_valve_power`,"CH8 Valve Power","POWER")}${this.sw(`switch.${p}ch1_filtered_water`,"CH1 Filtered Water","WATER")}${this.sw(`switch.${p}ch2_detergent`,"CH2 Detergent","SOAP")}
-            ${zones.map((z,i)=>this.sw(`switch.${p}ch${z+2}_zone_${z}`,`CH${z+2} Zone ${z}`,`Z${z}`)).join("")}
+            ${this.sw(`switch.${p}ch8_valve_power`,this.t("CH8 Valve Power"),this.t("POWER"))}${this.sw(`switch.${p}ch1_filtered_water`,this.t("CH1 Filtered Water"),this.t("WATER"))}${this.sw(`switch.${p}ch2_detergent`,this.t("CH2 Detergent"),this.t("SOAP"))}
+            ${zones.map(z=>this.sw(`switch.${p}ch${z+2}_zone_${z}`,this.t("CH{0} Zone {1}",z+2,z),`Z${z}`)).join("")}
           </div></div>
         </div>
       </div>
@@ -861,7 +873,7 @@ class SolarPanelWashingSectionCard extends SolarPanelWashingCard {
       const host=grid.querySelector(".box");
       const bar=document.createElement("div");
       bar.style.cssText="display:flex;gap:8px;justify-content:flex-end;margin-bottom:10px;align-items:center";
-      const version=document.createElement("small");version.textContent="v1.3.40";
+      const version=document.createElement("small");version.textContent="v1.3.41";
       const picker=document.createElement("div");
       picker.style.cssText="position:relative";
       const trigger=document.createElement("button");
@@ -954,7 +966,7 @@ class SolarPanelWashingOverviewCard extends HTMLElement {
       .spw-head small{margin-left:0}
       @container (max-width:1050px){.spw-layout{grid-template-columns:repeat(2,minmax(0,1fr))}.spw-column{display:contents}.spw-cell{order:var(--tablet-order)}}
       @container (max-width:620px){.spw-layout{grid-template-columns:minmax(0,1fr)}.spw-column{display:contents}.spw-cell{order:var(--mobile-order)}.spw-head{font-size:18px;padding:10px 12px}}
-    </style><div class="spw-overview"><div class="spw-head">☀️ Solar Panel Washing <div class="spw-language"><small>v1.3.40</small><select aria-label="Language" class="spw-language-select"><option value="auto">🌐 Auto</option><option value="en">🇺🇸 English</option><option value="ru">🇷🇺 Русский</option><option value="he">🇮🇱 עברית</option></select></div></div><div class="spw-layout"></div></div>`;
+    </style><div class="spw-overview"><div class="spw-head">☀️ Solar Panel Washing <div class="spw-language"><small>v1.3.41</small><select aria-label="Language" class="spw-language-select"><option value="auto">🌐 Auto</option><option value="en">🇺🇸 English</option><option value="ru">🇷🇺 Русский</option><option value="he">🇮🇱 עברית</option></select></div></div><div class="spw-layout"></div></div>`;
     const langSelect=this.querySelector(".spw-language-select");
     let savedLanguage="auto";
     try { savedLanguage=localStorage.getItem("solar_panel_washing_language") || "auto"; } catch (_) {}
@@ -995,4 +1007,4 @@ class SolarPanelWashingOverviewCard extends HTMLElement {
 if(!customElements.get("solar-panel-washing-overview-card"))customElements.define("solar-panel-washing-overview-card",SolarPanelWashingOverviewCard);
 window.customCards.push({type:"solar-panel-washing-overview-card",name:"Solar Washing — Responsive Overview",description:"Desktop 4-column and mobile stacked washing dashboard",preview:true});
 
-console.info("%c SOLAR-PANEL-WASHING-CARD %c v1.3.40 ","color:white;background:#1684d8;font-weight:700","color:#1684d8;background:white");
+console.info("%c SOLAR-PANEL-WASHING-CARD %c v1.3.41 ","color:white;background:#1684d8;font-weight:700","color:#1684d8;background:white");
