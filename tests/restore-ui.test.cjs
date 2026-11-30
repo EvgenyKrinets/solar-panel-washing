@@ -228,6 +228,7 @@ test("A 30-day range combines hourly meter states with recent Recorder readings"
     calls.push(msg);
     if(msg.type==="history/history_during_period"){
       return {[id]:[
+        {state:"unavailable",last_updated:firstRecorded-1000},
         {state:"3000",last_updated:firstRecorded},
         {state:"3672.60",last_updated:now-60000}
       ]};
@@ -300,6 +301,24 @@ test("An unavailable interval is named and its water is not counted as observed"
   assert.equal(result.gaps[0][1],Date.parse("2026-10-21T02:00:00Z"));
   card._usageResult={...result,start,end};
   assert.match(card.waterUsagePanel(),/Пропуск истории/);
+});
+
+test("Brief unchanged reconnects preserve coverage but brief changed readings do not",()=>{
+  const card=loadCard();
+  const start=new Date("2026-10-19T00:00:00Z"),end=new Date("2026-10-19T02:00:00Z");
+  const rows=[
+    {state:"1200",last_updated:"2026-10-19T00:00:00Z"},
+    {state:"unavailable",last_updated:"2026-10-19T01:00:00Z"},
+    {state:"1200",last_updated:"2026-10-19T01:00:02Z"},
+    {state:"1220",last_updated:"2026-10-19T01:15:00Z"}
+  ];
+  const stable=card.waterUsageFromHistory([rows],start,end);
+  assert.equal(stable.value,20);
+  assert.equal(stable.partial,false);
+  rows[2].state="1210";
+  const changed=card.waterUsageFromHistory([rows],start,end);
+  assert.equal(changed.value,10);
+  assert.equal(changed.partial,true);
 });
 
 test("Custom calendar and chosen times persist while new HA sensor states arrive",()=>{

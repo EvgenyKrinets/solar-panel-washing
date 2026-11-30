@@ -4,7 +4,7 @@
 
 ### ESP32 / ESPHome automatic five-zone solar-panel washing with Home Assistant
 
-[![Release](https://img.shields.io/badge/Version-1.3.42-blue)](VERSION)
+[![Release](https://img.shields.io/badge/Version-1.3.43-blue)](VERSION)
 [![ESPHome](https://img.shields.io/badge/ESPHome-ESP32--S3-000000?logo=esphome)](https://esphome.io/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-HACS%20Integration-18BCF2?logo=homeassistant)](https://www.home-assistant.io/)
 [![Languages](https://img.shields.io/badge/Languages-EN%20%7C%20RU%20%7C%20HE-1684d8)](#languages)
@@ -15,6 +15,10 @@
 *Illustration of the Solar Panel Washing dashboard.*
 
 </div>
+
+## v1.3.43 — Ignore brief water meter reconnects
+
+Water Consumption keeps coverage intact when a short reconnect leaves the meter reading unchanged. Longer gaps and outages that change the reading are still shown by date and time.
 
 ## v1.3.42 — Water history beyond Recorder retention
 
@@ -101,7 +105,7 @@ New HA services are `solar_panel_washing_dashboard.save_settings` for manual sna
 
 **Solar Panel Washing** controls five rooftop solar-panel washing zones using a Waveshare ESP32-S3-ETH-8DI-8RO, ESPHome, and Home Assistant. The ESP32 executes the washing programs, schedules, valve sequencing and safety logic locally; Home Assistant provides configuration, live readings, controls, history and a responsive dashboard. The automatic program does not require a permanently connected Home Assistant frontend.
 
-**Current release: v1.3.42.** The HACS integration and ESPHome firmware are separate parts of this repository. Updating the integration does **not** flash the ESP32.
+**Current release: v1.3.43.** The HACS integration and ESPHome firmware are separate parts of this repository. Updating the integration does **not** flash the ESP32.
 
 ## Features — in the order you use them
 
@@ -372,12 +376,12 @@ solar-panel-washing/
 
 ## Version consistency
 
-For the current release **v1.3.42**, the following must agree:
+For the current release **v1.3.43**, the following must agree:
 
-- [`VERSION`](VERSION): `1.3.42`
-- [Integration manifest](custom_components/solar_panel_washing_dashboard/manifest.json): `1.3.42`
-- Frontend resource version in [`__init__.py`](custom_components/solar_panel_washing_dashboard/__init__.py): `v1.3.42`
-- Frontend version labels in `solar-panel-washing.js`, `solar-panel-washing-card.js` and the bundled integration JavaScript: `v1.3.42`
+- [`VERSION`](VERSION): `1.3.43`
+- [Integration manifest](custom_components/solar_panel_washing_dashboard/manifest.json): `1.3.43`
+- Frontend resource version in [`__init__.py`](custom_components/solar_panel_washing_dashboard/__init__.py): `v1.3.43`
+- Frontend version labels in `solar-panel-washing.js`, `solar-panel-washing-card.js` and the bundled integration JavaScript: `v1.3.43`
 
 These versions were checked against the repository files. They do **not** prove that a particular Home Assistant installation has already updated or that ESPHome firmware has been compiled on the target hardware.
 
