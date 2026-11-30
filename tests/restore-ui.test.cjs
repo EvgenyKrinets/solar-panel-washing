@@ -3,9 +3,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 
-function loadCard() {
+function loadCard(FixedDate = Date) {
   const classes = new Map();
   const context = {
+    Date: FixedDate,
     HTMLElement: class {},
     customElements: {
       get: name => classes.get(name),
@@ -167,6 +168,7 @@ test("Water Consumption offers week, month and custom dates without duplicate re
   const week=card.waterUsagePanel();
   assert.match(week,/data-water-period="week"/);
   assert.match(week,/data-water-period="month"/);
+  assert.match(week,/data-water-period="calendar"/);
   assert.match(week,/data-water-period="custom"/);
   card._usageMode="custom";
   const custom=card.waterUsagePanel();
@@ -208,19 +210,96 @@ test("A counter reset is handled without negative usage",()=>{
   assert.equal(partial.approx,true);
 });
 
-test("Long-term hourly statistics support a month when Recorder was purged",()=>{
+test("A 30-day range combines hourly meter states with recent Recorder readings",async()=>{
+  const now=Date.parse("2026-11-30T14:53:00Z"),hour=3600000,day=24*hour;
+  class FixedDate extends Date {
+    constructor(...args){super(...(args.length?args:[now]));}
+    static now(){return now;}
+  }
+  const card=loadCard(FixedDate);
+  card.render=()=>{};
+  const id=card.waterCounterIds()[0],calls=[];
+  const start=now-30*day,firstRecorded=now-10*day;
+  const startHour=Math.floor(start/hour)*hour;
+  const hourly=Array.from({length:481},(_,i)=>({
+    end:startHour+i*hour,state:i===120?0:i===230?3000:2000,sum:9000+i*500
+  }));
+  card._hass.callWS=async msg=>{
+    calls.push(msg);
+    if(msg.type==="history/history_during_period"){
+      return {[id]:[
+        {state:"3000",last_updated:firstRecorded},
+        {state:"3672.60",last_updated:now-60000}
+      ]};
+    }
+    return {[id]:hourly};
+  };
+  // A stable state before and after a transient drop remains a single counter.
+  for(let i=231;i<hourly.length;i++)hourly[i].state=3000;
+  await card.loadWaterUsage("month");
+  assert.deepEqual(Array.from(calls[1].types),["state"]);
+  assert.equal(calls[1].period,"hour");
+  assert.equal(calls[0].start_time,new Date(start-day).toISOString());
+  assert.equal(card._usageResult.source,"mixed");
+  assert.equal(card._usageResult.approx,true);
+  assert.equal(card._usageResult.partial,false);
+  assert.ok(Math.abs(card._usageResult.value-1672.60)<1e-9);
+  assert.doesNotMatch(card.waterUsagePanel(),/Неполная история/);
+});
+
+test("A past calendar month is estimated from hourly states when raw history is gone",()=>{
   const card=loadCard();
-  const start=new Date("2026-09-20T00:00:00Z"),end=new Date("2026-10-20T00:00:00Z");
-  const stats={"sensor.solar_panel_washing_total_water":[
-    {end:Date.parse("2026-09-19T23:00:00Z"),sum:200},
-    {end:Date.parse("2026-09-20T00:00:00Z"),sum:210},
-    {end:Date.parse("2026-09-28T00:00:00Z"),sum:245},
-    {end:Date.parse("2026-10-20T00:00:00Z"),sum:290}
-  ]};
-  const r=card.waterUsageFromStatistics(stats,start,end);
-  assert.equal(r.value,80);
-  assert.equal(r.approx,true);
-  assert.throws(()=>card.waterUsageFromStatistics({"sensor.solar_panel_washing_total_water":[]},start,end));
+  const start=new Date("2026-08-31T21:00:00Z"),end=new Date("2026-09-30T21:00:00Z");
+  const hour=3600000;
+  const rows=Array.from({length:721},(_,i)=>({end:start.getTime()+i*hour,
+    state:i<120?200:i<360?250:420,sum:1200+i*500}));
+  const result=card.waterUsageFromHistory([],start,end,{[card.waterCounterIds()[0]]:rows});
+  assert.equal(result.value,220);
+  assert.equal(result.source,"statistics");
+  assert.equal(result.approx,true);
+  assert.equal(result.partial,false);
+});
+
+test("Calendar month ends now and starts at midnight in Home Assistant's timezone",async()=>{
+  const now=Date.parse("2026-11-01T00:15:00Z");
+  class FixedDate extends Date {
+    constructor(...args){super(...(args.length?args:[now]));}
+    static now(){return now;}
+  }
+  const card=loadCard(FixedDate);
+  card.render=()=>{};
+  card._hass.config={time_zone:"Asia/Jerusalem"};
+  card._hass.callWS=async msg=>{
+    assert.equal(msg.type,"history/history_during_period");
+    assert.equal(msg.start_time,"2026-10-30T22:00:00.000Z");
+    assert.equal(msg.end_time,"2026-11-01T00:15:00.000Z");
+    return [[{state:"3000",last_updated:"2026-10-31T21:55:00Z"}]];
+  };
+  await card.loadWaterUsage("calendar");
+  assert.equal(card._usageResult.start,"2026-10-31T22:00:00.000Z");
+  assert.equal(card._usageResult.value,0);
+  assert.equal(card._usageResult.partial,false);
+  assert.equal(card.parseUsageTime("2026-10-25T01:30").toISOString(),"2026-10-24T22:30:00.000Z");
+  assert.ok(Number.isNaN(card.parseUsageTime("2026-03-27T02:30").getTime()));
+});
+
+test("An unavailable interval is named and its water is not counted as observed",()=>{
+  const card=loadCard();
+  const start=new Date("2026-10-19T00:00:00Z"),end=new Date("2026-10-22T00:00:00Z");
+  const result=card.waterUsageFromHistory([[
+    {state:"1200",last_updated:"2026-10-19T00:00:00Z"},
+    {state:"1200",last_updated:"2026-10-20T00:00:00Z"},
+    {state:"unavailable",last_updated:"2026-10-20T02:00:00Z"},
+    {state:"1260",last_updated:"2026-10-21T02:00:00Z"},
+    {state:"1280",last_updated:"2026-10-21T20:00:00Z"},
+  ]],start,end);
+  assert.equal(result.value,20);
+  assert.equal(result.partial,true);
+  assert.equal(result.gaps.length,1);
+  assert.equal(result.gaps[0][0],Date.parse("2026-10-20T02:00:00Z"));
+  assert.equal(result.gaps[0][1],Date.parse("2026-10-21T02:00:00Z"));
+  card._usageResult={...result,start,end};
+  assert.match(card.waterUsagePanel(),/Пропуск истории/);
 });
 
 test("Custom calendar and chosen times persist while new HA sensor states arrive",()=>{
@@ -254,8 +333,10 @@ test("Water usage never trusts corrupt hourly statistics after phantom meter res
   const calls=[];
   card._hass.callWS=async msg=>{
     calls.push(msg.type);
-    if(msg.type==="recorder/statistics_during_period")
-      throw Error("Hourly sum must not be requested");
+    if(msg.type==="recorder/statistics_during_period"){
+      assert.deepEqual(Array.from(msg.types),["state"]);
+      return {[card.waterCounterIds()[0]]:[{end:Date.now()-31*86400000,sum:9000}]};
+    }
     const before=new Date(Date.now()-11*86400000).toISOString();
     const after=new Date(Date.now()-30000).toISOString();
     const dip=new Date(Date.now()-4*86400000).toISOString();
@@ -269,7 +350,7 @@ test("Water usage never trusts corrupt hourly statistics after phantom meter res
     ]];
   };
   await card.loadWaterUsage("month");
-  assert.deepEqual(calls,["history/history_during_period"]);
+  assert.deepEqual(calls,["history/history_during_period","recorder/statistics_during_period"]);
   assert.equal(card._usageResult.value,1606.09);
   assert.equal(card._usageResult.resets,true);
   calls.length=0;
@@ -332,7 +413,7 @@ test("Missing start baseline is displayed as partial, not replaced by absent sta
   assert.equal(card._usageResult.partial,true);
   assert.equal(card._usageResult.approx,true);
   assert.ok(Math.abs(card._usageResult.value-356.09)<1e-7);
-  assert.deepEqual(seen,["history/history_during_period"]);
+  assert.deepEqual(seen,["history/history_during_period","recorder/statistics_during_period"]);
 });
 
 test("A 23-day range reports available Recorder data instead of inflated HA sums",async()=>{
@@ -354,6 +435,6 @@ test("A 23-day range reports available Recorder data instead of inflated HA sums
   assert.equal(card._usageError,"");
   assert.equal(card._usageResult.value,1606.09);
   assert.equal(card._usageResult.partial,true);
-  assert.deepEqual(seen,["history/history_during_period"]);
+  assert.deepEqual(seen,["history/history_during_period","recorder/statistics_during_period"]);
 });
 

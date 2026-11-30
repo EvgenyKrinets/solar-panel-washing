@@ -142,6 +142,7 @@ class SolarPanelWashingCard extends HTMLElement {
       "Water used during period":["Расход воды за период","צריכת מים בתקופה"],
       "7 days":["7 дней","7 ימים"],
       "30 days":["30 дней","30 ימים"],
+      "This month":["Текущий месяц","החודש הנוכחי"],
       "Custom period":["Свой период","תקופה מותאמת"],
       "From":["С","מ-"],
       "To":["По","עד"],
@@ -149,14 +150,15 @@ class SolarPanelWashingCard extends HTMLElement {
       "Loading water usage…":["Загрузка расхода воды…","טוען נתוני צריכת מים…"],
       "Choose an interval to calculate water usage.":["Выберите период для расчёта расхода.","בחרו תקופה לחישוב צריכת מים."],
       "Long-term hourly HA statistics":["Долгосрочная статистика HA (по часам)","סטטיסטיקה ארוכת טווח של HA (לפי שעה)"],
+      "HA hourly readings and Recorder history":["Почасовые показания HA и история Recorder","קריאות שעתיות והיסטוריית Recorder של HA"],
+      "Calculated from {0} to {1}":["Расчёт по доступным данным с {0} по {1}","החישוב לפי הנתונים הזמינים מ־{0} עד {1}"],
+      "Missing history from {0} to {1}":["Пропуск истории с {0} по {1}","חסרה היסטוריה מ־{0} עד {1}"],
       "Home Assistant recorded water counter":["История счётчика Home Assistant","היסטוריית מונה המים ב-Home Assistant"],
       "Counter resets included":["Сбросы счётчика учтены","איפוסי מונה נכללו"],
       "Incomplete Recorder history: showing recorded minimum":["Неполная история HA: показан минимум по имеющимся данным","היסטוריה חלקית: מוצג מינימום על סמך נתונים זמינים"],
       "Temporary counter drop ignored":["Временное падение счётчика исключено","ירידה זמנית במונה לא נכללה"],
       "Meter reset: total is a lower bound":["Возможный сброс: показан минимальный расход","איפוס אפשרי: מוצגת צריכה מינימלית"],
       "No water counter reading at the start of this period.":["Нет показания счётчика на начало периода.","אין קריאת מונה לתחילת התקופה."],
-      "Not enough long-term statistics for the full interval.":["Недостаточно долгосрочной статистики за весь период.","אין מספיק נתונים סטטיסטיים לכל התקופה."],
-      "Water statistics contain a discontinuity.":["В статистике воды обнаружен разрыв.","זוהה פער בסטטיסטיקת המים."],
       "Choose a valid period of up to one year.":["Выберите корректный период продолжительностью до года.","בחרו תקופה תקינה עד שנה."],
       "Unable to calculate water use for the whole period.":["Невозможно рассчитать расход за весь период.","לא ניתן לחשב את צריכת המים לכל התקופה."],
       "Using the last complete HA backup available before the selected date.":["Использована последняя полная копия HA до выбранной даты.","נעשה שימוש בגיבוי המלא האחרון של HA לפני התאריך שנבחר."],
@@ -336,8 +338,28 @@ class SolarPanelWashingCard extends HTMLElement {
     return date?date.toLocaleString(this.language()==="ru"?"ru-RU":this.language()==="he"?"he-IL":"en-US"):"—";
   }
   localUsageTime(date){
-    const pad=n=>String(n).padStart(2,"0");
-    return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const formatter=new Intl.DateTimeFormat("en-GB",{
+      timeZone:this._hass?.config?.time_zone,year:"numeric",month:"2-digit",day:"2-digit",
+      hour:"2-digit",minute:"2-digit",hourCycle:"h23"
+    });
+    const parts=Object.fromEntries(formatter.formatToParts(date).map(({type,value})=>[type,value]));
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+  }
+  parseUsageTime(value){
+    const wallTime=Date.parse(value+"Z");
+    if(!Number.isFinite(wallTime))return new Date(NaN);
+    // Test both offsets near a DST transition. A skipped time is invalid,
+    // and a repeated time selects its first occurrence.
+    const candidates=[-86400000,86400000].map(shift=>{
+      const probe=new Date(wallTime+shift);
+      const offset=Date.parse(this.localUsageTime(probe)+"Z")-probe.getTime();
+      return new Date(wallTime-offset);
+    }).filter(candidate=>this.localUsageTime(candidate)===value);
+    return new Date(Math.min(...candidates));
+  }
+  usageTimeText(value){
+    const lang=this.language()==="ru"?"ru-RU":this.language()==="he"?"he-IL":"en-GB";
+    return new Date(value).toLocaleString(lang,{timeZone:this._hass?.config?.time_zone});
   }
   waterUsagePanel(){
     const mode=this._usageMode||"week",busy=!!this._usageLoading;
@@ -345,97 +367,114 @@ class SolarPanelWashingCard extends HTMLElement {
         <label>${this.t("From")}<input type="datetime-local" data-water-range-start value="${this._usageStartAt||this.localUsageTime(new Date(Date.now()-7*86400000))}"></label>
         <label>${this.t("To")}<input type="datetime-local" data-water-range-end value="${this._usageEndAt||this.localUsageTime(new Date())}"></label>
       </div><button type="button" class="spw-usage-load" data-water-usage-load ${busy?"disabled":""}>${this.t("Calculate water usage")}</button>`:"";
-    const select=label=>`<button type="button" data-water-period="${label}" class="${mode===label?"active":""}"
-       ${busy?"disabled":""}>${this.t(label==="week"?"7 days":label==="month"?"30 days":"Custom period")}</button>`;
+    const select=(period,label)=>`<button type="button" data-water-period="${period}" class="${mode===period?"active":""}"
+       ${busy?"disabled":""}>${this.t(label)}</button>`;
     const result=this._usageResult;
-    const range=result?`${this.historyTimeText(result.start)} — ${this.historyTimeText(result.end)}`:"";
+    const range=result?`${this.usageTimeText(result.start)} — ${this.usageTimeText(result.end)}`:"";
+    const sources={history:"Home Assistant recorded water counter",
+      statistics:"Long-term hourly HA statistics",mixed:"HA hourly readings and Recorder history"};
+    const coverage=result?.partial?`<small>${this.t("Calculated from {0} to {1}",
+      this.usageTimeText(result.coveredStart),this.usageTimeText(result.coveredEnd))}</small>`:"";
+    const gaps=result?.gaps.map(([from,to])=>`<small>${this.t("Missing history from {0} to {1}",
+      this.usageTimeText(from),this.usageTimeText(to))}</small>`).join("")||"";
     const message=busy?`<span class="spw-usage-msg">${this.t("Loading water usage…")}</span>`:
       this._usageError?`<span class="spw-usage-msg error">${this._usageError.replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]))}</span>`:
       result?`<div class="spw-usage-total"><b>${result.approx?"≈ ":""}${result.value.toFixed(2)} L</b><small>${range}</small>
-        <small>${this.t(result.source==="statistics"?"Long-term hourly HA statistics":"Home Assistant recorded water counter")}${result.partial?" · "+this.t("Incomplete Recorder history: showing recorded minimum"):""}${result.resets?" · "+this.t(result.unresolvedReset?"Meter reset: total is a lower bound":"Temporary counter drop ignored"):""}</small></div>`:
+        <small>${this.t(sources[result.source])}${result.partial?" · "+this.t("Incomplete Recorder history: showing recorded minimum"):""}${result.resets?" · "+this.t(result.unresolvedReset?"Meter reset: total is a lower bound":"Temporary counter drop ignored"):""}</small>
+        ${coverage}${gaps}</div>`:
       `<small>${this.t("Choose an interval to calculate water usage.")}</small>`;
     return `<section class="spw-usage"><strong>${this.t("Water used during period")}</strong>
-      <div class="spw-usage-modes">${select("week")}${select("month")}${select("custom")}</div>
+      <div class="spw-usage-modes">${select("week","7 days")}${select("month","30 days")}${select("calendar","This month")}${select("custom","Custom period")}</div>
       ${dates}${message}</section>`;
   }
-  waterUsageFromHistory(raw,start,end){
-    const rows=Array.isArray(raw)?raw:Object.values(raw||{});
-    const id="sensor.solar_panel_washing_total_water";
-    const group=rows.find(group=>Array.isArray(group)&&group.some(x=>x.entity_id===id))||rows[0]||[];
-    const samples=group.map(item=>{
-      const date=this.historyDate(item.last_updated??item.last_changed??item.lu??item.lc);
-      const rawValue=item.state??item.s;
-      if(rawValue===undefined||rawValue===null||rawValue==="")return null;
-      const value=Number(rawValue);
-      return date&&Number.isFinite(value)&&value>=0?{time:date.getTime(),value}:null;
-    }).filter(Boolean).filter(x=>x.time<=end.getTime()).sort((a,b)=>a.time-b.time);
-    if(!samples.length)throw Error(this.t("No water counter reading at the start of this period."));
-    const startTime=start.getTime();
-    let baseline=samples.filter(x=>x.time<=startTime).at(-1);
-    // HA Recorder may omit the first state when there are gaps in the
-    // history or the initial entry has an 'unavailable' state. Use the
-    // first valid later reading but prominently mark the result partial.
-    const partial=!baseline;
-    if(!baseline)baseline=samples.find(x=>x.time>startTime);
-    if(!baseline)throw Error(this.t("No water counter reading at the start of this period."));
-    let highWater=baseline.value,total=0,hadDecrease=false;
-    for(const item of samples){
-      if(item.time<=Math.max(startTime,baseline.time))continue;
-      if(item.value<highWater){hadDecrease=true;continue;}
-      total+=item.value-highWater;highWater=item.value;
-    }
-    const last=samples.at(-1);
-    const unresolvedReset=hadDecrease&&last&&last.value<highWater;
-    return {value:total,approx:!!unresolvedReset||partial,source:"history",
-            partial,resets:hadDecrease,unresolvedReset:!!unresolvedReset};
+  waterUsageSamples(rows,end,hourly=false){
+    return rows.flatMap(item=>{
+      const date=this.historyDate(hourly?item.end:(item.last_updated??item.last_changed??item.lu??item.lc));
+      if(!date||date>end)return [];
+      const raw=hourly?item.state:(item.state??item.s);
+      const value=typeof raw==="string"&&raw.trim()===""?NaN:Number(raw??NaN);
+      return [{time:date.getTime(),value:Number.isFinite(value)&&value>=0?value:null,hourly}];
+    }).sort((a,b)=>a.time-b.time);
   }
-  waterUsageFromStatistics(raw,start,end){
-    const id="sensor.solar_panel_washing_total_water";
-    const rows=raw?.[id]||[];
-    const points=rows.map(x=>{
-      const time=this.historyDate(x.end)?.getTime();
-      if(x.sum===null||x.sum===undefined||x.sum==="")return null;
-      const value=Number(x.sum);
-      return time&&Number.isFinite(value)?{time,value}:null;
-    }).filter(Boolean).sort((a,b)=>a.time-b.time);
-    const begin=points.filter(x=>x.time<=start.getTime()).at(-1);
-    const finish=points.filter(x=>x.time<=end.getTime()).at(-1);
-    // Long-term statistics have hour-level resolution. Do not silently
-    // report totals across large unrecorded gaps as complete consumption.
-    if(!begin||!finish||finish.time<=begin.time||
-       start.getTime()-begin.time>3*3600000||end.getTime()-finish.time>3*3600000)
-      throw Error(this.t("Not enough long-term statistics for the full interval."));
-    const diff=finish.value-begin.value;
-    if(!Number.isFinite(diff)||diff<0)throw Error(this.t("Water statistics contain a discontinuity."));
-    return {value:diff,approx:true,source:"statistics",resets:false};
+  waterUsageFromHistory(raw,start,end,statistics){
+    const id=this.waterCounterIds()[0];
+    const group=raw?.[id]??(Array.isArray(raw)?raw.find(rows=>Array.isArray(rows)&&
+      rows.some(x=>x.entity_id===id))??raw[0]:[])??[];
+    const recorded=this.waterUsageSamples(group,end);
+    const firstRecorded=recorded.find(item=>item.value!==null);
+    const hourly=this.waterUsageSamples(statistics?.[id]??[],end,true)
+      .filter(item=>!firstRecorded||item.time<firstRecorded.time);
+    const samples=[...hourly,...recorded.filter(item=>!hourly.length||item.time>hourly.at(-1).time)];
+    const startTime=start.getTime(),endTime=end.getTime(),hour=3600000;
+    const baselineIndex=samples.findLastIndex(item=>item.time<=startTime);
+    const before=samples[baselineIndex];
+    const hasBaseline=before&&before.value!==null&&(!before.hourly||startTime-before.time<=hour);
+    const firstIndex=hasBaseline?baselineIndex:samples.findIndex(item=>item.time>startTime&&item.value!==null);
+    if(firstIndex<0)return null;
+    const first=samples[firstIndex],coveredStart=hasBaseline?startTime:first.time;
+    const gaps=coveredStart>startTime?[[startTime,coveredStart]]:[];
+    const priorHigh=hasBaseline?samples.slice(0,firstIndex).reduce((highest,item)=>
+      item.value===null?highest:Math.max(highest,item.value),first.value):first.value;
+    let highWater=priorHigh,total=0,hadDecrease=priorHigh>first.value,previous=first,gapStart=null;
+    for(const item of samples.slice(firstIndex+1)){
+      if(item.value===null){
+        gapStart??=Math.max(coveredStart,previous.hourly?previous.time:item.time);
+        continue;
+      }
+      if(previous.hourly&&item.time-previous.time>hour)gapStart??=Math.max(coveredStart,previous.time);
+      if(gapStart!==null){
+        gaps.push([gapStart,item.time]);
+        highWater=Math.max(highWater,item.value);
+        gapStart=null;
+      }else if(item.value<highWater){
+        hadDecrease=true;
+      }else{
+        total+=item.value-highWater;
+        highWater=item.value;
+      }
+      previous=item;
+    }
+    const coveredEnd=gapStart??(previous.hourly?previous.time:endTime);
+    if(gapStart!==null||(previous.hourly&&endTime-previous.time>hour))gaps.push([coveredEnd,endTime]);
+    const usesHourly=first.hourly;
+    const source=usesHourly?(previous.hourly?"statistics":"mixed"):"history";
+    const unresolvedReset=hadDecrease&&previous.value<highWater;
+    const partial=gaps.length>0;
+    return {value:total,approx:usesHourly||unresolvedReset||partial,source,coveredStart,coveredEnd,
+      gaps,partial,resets:hadDecrease,unresolvedReset};
   }
   async loadWaterUsage(mode=this._usageMode||"week"){
     if(this._usageLoading)return;
     this._usageMode=mode;
     this._usageError="";this._usageResult=null;
-    const now=new Date(),end=mode==="custom"?new Date(this._usageEndAt||this.localUsageTime(now)):now;
-    const start=mode==="custom"?new Date(this._usageStartAt||this.localUsageTime(new Date(now.getTime()-7*86400000))):
-      new Date(now.getTime()-(mode==="month"?30:7)*86400000);
+    const now=new Date(),weekAgo=new Date(now.getTime()-7*86400000);
+    const end=mode==="custom"?this.parseUsageTime(this._usageEndAt||this.localUsageTime(now)):now;
+    let start=weekAgo;
+    if(mode==="custom")start=this.parseUsageTime(this._usageStartAt||this.localUsageTime(weekAgo));
+    if(mode==="month")start=new Date(now.getTime()-30*86400000);
+    if(mode==="calendar")start=this.parseUsageTime(this.localUsageTime(now).slice(0,7)+"-01T00:00");
     if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||
-       start>=end||end.getTime()>Date.now()+60000||end-start>366*86400000){
+       start>=end||end.getTime()>now.getTime()||end-start>366*86400000){
       this._usageError=this.t("Choose a valid period of up to one year.");this.render();return;
     }
     this._usageLoading=true;this.render();
     try{
-      const id="sensor.solar_panel_washing_total_water";
-      // The HA long-term 'sum' for total_increasing sensors interprets
-      // transient zeros after controller restore as *real meter resets*.
-      // It can report 2436 L even when the lifetime meter reads 1606 L.
-      // Never use this polluted sum as a water-consumption source.
-      // Always calculate from actual recorded counter readings.
-      const raw=await this._hass.callWS({
-        type:"history/history_during_period",
-        start_time:new Date(start.getTime()-86400000).toISOString(),
-        end_time:end.toISOString(),entity_ids:[id],
-        minimal_response:false,no_attributes:true
-      });
-      const total=this.waterUsageFromHistory(raw,start,end);
-      this._usageResult={...total,start:start.toISOString(),end:end.toISOString()};
+      const id=this.waterCounterIds()[0];
+      const start_time=new Date(start.getTime()-86400000).toISOString(),end_time=end.toISOString();
+      const raw=await this._hass.callWS({type:"history/history_during_period",start_time,end_time,
+        entity_ids:[id],minimal_response:false,no_attributes:true}).catch(()=>null);
+      let total=this.waterUsageFromHistory(raw,start,end);
+      if(!total||total.coveredStart>start.getTime()){
+        // Use the meter's hourly state, since HA's accumulated sum treats
+        // transient counter drops as resets and can add phantom litres.
+        const statistics=await this._hass.callWS({type:"recorder/statistics_during_period",start_time,end_time,
+          statistic_ids:[id],period:"hour",types:["state"]}).catch(()=>null);
+        const recovered=this.waterUsageFromHistory(raw,start,end,statistics);
+        if(recovered&&(!total||recovered.coveredStart<total.coveredStart))total=recovered;
+      }
+      if(total)this._usageResult={...total,start:start.toISOString(),end:end_time};
+      else this._usageError=this.t(raw?"No water counter reading at the start of this period.":
+        "Could not load the water history. Check the Home Assistant log.");
     }catch{this._usageError=this.t("Could not load the water history. Check the Home Assistant log.");}
     finally{this._usageLoading=false;this.render();}
   }
@@ -679,7 +718,7 @@ class SolarPanelWashingCard extends HTMLElement {
         .spw-system .spw-status-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:7px 0;border-bottom:1px solid var(--divider-color,rgba(127,127,127,.12));font-size:13px}.spw-system .spw-status-row:last-child{border-bottom:0}.spw-system .spw-status-label{color:var(--secondary-text-color);white-space:nowrap}.spw-system .spw-status-row strong{font-weight:600;overflow-wrap:anywhere;text-align:end;min-width:0}
 </style>
       <div class="wrap">
-        <div class="hero"><ha-icon icon="mdi:solar-panel"></ha-icon><div><h1>Solar Panel Washing</h1><p>Automatic multi-zone washing controller</p></div><div class="language-control"><div class="spw-version" aria-label="Dashboard version">v1.3.41</div><button type="button" class="language-trigger" data-language-toggle aria-haspopup="true" aria-expanded="false">🌐 ${({"auto":"Auto","en":"English","ru":"Русский","he":"עברית"})[this.config?.language||"auto"]||"Auto"} ▾</button><div class="language-menu" data-language-menu hidden><button type="button" data-language-choice="auto">🌐 Auto</button><button type="button" data-language-choice="en">🇺🇸 English</button><button type="button" data-language-choice="ru">🇷🇺 Русский</button><button type="button" data-language-choice="he">🇮🇱 עברית</button></div></div></div>
+        <div class="hero"><ha-icon icon="mdi:solar-panel"></ha-icon><div><h1>Solar Panel Washing</h1><p>Automatic multi-zone washing controller</p></div><div class="language-control"><div class="spw-version" aria-label="Dashboard version">v1.3.42</div><button type="button" class="language-trigger" data-language-toggle aria-haspopup="true" aria-expanded="false">🌐 ${({"auto":"Auto","en":"English","ru":"Русский","he":"עברית"})[this.config?.language||"auto"]||"Auto"} ▾</button><div class="language-menu" data-language-menu hidden><button type="button" data-language-choice="auto">🌐 Auto</button><button type="button" data-language-choice="en">🇺🇸 English</button><button type="button" data-language-choice="ru">🇷🇺 Русский</button><button type="button" data-language-choice="he">🇮🇱 עברית</button></div></div></div>
         <div class="stats">
           <div class="stat"><small>Status</small><b class="${this.state(E.alarm)==="on"?"alarm":"ok"}">${this.state(E.status)}</b></div>
           <div class="stat"><small>Zone</small><b>${this.state(E.zone)}</b></div>
@@ -873,7 +912,7 @@ class SolarPanelWashingSectionCard extends SolarPanelWashingCard {
       const host=grid.querySelector(".box");
       const bar=document.createElement("div");
       bar.style.cssText="display:flex;gap:8px;justify-content:flex-end;margin-bottom:10px;align-items:center";
-      const version=document.createElement("small");version.textContent="v1.3.41";
+      const version=document.createElement("small");version.textContent="v1.3.42";
       const picker=document.createElement("div");
       picker.style.cssText="position:relative";
       const trigger=document.createElement("button");
@@ -966,7 +1005,7 @@ class SolarPanelWashingOverviewCard extends HTMLElement {
       .spw-head small{margin-left:0}
       @container (max-width:1050px){.spw-layout{grid-template-columns:repeat(2,minmax(0,1fr))}.spw-column{display:contents}.spw-cell{order:var(--tablet-order)}}
       @container (max-width:620px){.spw-layout{grid-template-columns:minmax(0,1fr)}.spw-column{display:contents}.spw-cell{order:var(--mobile-order)}.spw-head{font-size:18px;padding:10px 12px}}
-    </style><div class="spw-overview"><div class="spw-head">☀️ Solar Panel Washing <div class="spw-language"><small>v1.3.41</small><select aria-label="Language" class="spw-language-select"><option value="auto">🌐 Auto</option><option value="en">🇺🇸 English</option><option value="ru">🇷🇺 Русский</option><option value="he">🇮🇱 עברית</option></select></div></div><div class="spw-layout"></div></div>`;
+    </style><div class="spw-overview"><div class="spw-head">☀️ Solar Panel Washing <div class="spw-language"><small>v1.3.42</small><select aria-label="Language" class="spw-language-select"><option value="auto">🌐 Auto</option><option value="en">🇺🇸 English</option><option value="ru">🇷🇺 Русский</option><option value="he">🇮🇱 עברית</option></select></div></div><div class="spw-layout"></div></div>`;
     const langSelect=this.querySelector(".spw-language-select");
     let savedLanguage="auto";
     try { savedLanguage=localStorage.getItem("solar_panel_washing_language") || "auto"; } catch (_) {}
@@ -1007,4 +1046,4 @@ class SolarPanelWashingOverviewCard extends HTMLElement {
 if(!customElements.get("solar-panel-washing-overview-card"))customElements.define("solar-panel-washing-overview-card",SolarPanelWashingOverviewCard);
 window.customCards.push({type:"solar-panel-washing-overview-card",name:"Solar Washing — Responsive Overview",description:"Desktop 4-column and mobile stacked washing dashboard",preview:true});
 
-console.info("%c SOLAR-PANEL-WASHING-CARD %c v1.3.41 ","color:white;background:#1684d8;font-weight:700","color:#1684d8;background:white");
+console.info("%c SOLAR-PANEL-WASHING-CARD %c v1.3.42 ","color:white;background:#1684d8;font-weight:700","color:#1684d8;background:white");
